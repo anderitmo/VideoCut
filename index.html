@@ -1,0 +1,420 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="description" content="Editor e cortador de vídeos 100% no navegador para GitHub Pages. Processamento local com WebAssembly e salvamento direto no armazenamento do usuário." />
+  <title>VideoCut Studio — Cortador de Vídeos Local</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%230f172a'/%3E%3Cpath d='M18 18h28a4 4 0 0 1 4 4v20a4 4 0 0 1-4 4H18a4 4 0 0 1-4-4V22a4 4 0 0 1 4-4z' fill='none' stroke='%2338bdf8' stroke-width='4'/%3E%3Cpath d='M27 25l12 7-12 7V25z' fill='%236366f1'/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="css/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Navigation / Status Header -->
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-logo" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="6" cy="6" r="3"></circle>
+            <circle cx="6" cy="18" r="3"></circle>
+            <line x1="20" y1="4" x2="8.12" y2="15.88"></line>
+            <line x1="14.47" y1="14.48" x2="20" y2="20"></line>
+            <line x1="8.12" y1="8.12" x2="12" y2="12"></line>
+          </svg>
+        </div>
+        <div>
+          <h1>VideoCut Studio</h1>
+          <p class="brand-subtitle">Corte de vídeos 100% local • Zero servidor</p>
+        </div>
+      </div>
+
+      <div class="topbar-badges">
+        <div class="status-pill" id="engine-status-pill" title="Status do motor WebAssembly FFmpeg">
+          <span class="status-dot dot-idle" id="engine-dot"></span>
+          <span id="engine-status-text">Motor FFmpeg: Sob demanda</span>
+        </div>
+
+        <button class="status-pill clickable" id="btn-storage-info" title="Ver detalhes do armazenamento local no navegador">
+          <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <ellipse cx="12" cy="5" rx="9" ry="3"></ellipse>
+            <path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"></path>
+            <path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"></path>
+          </svg>
+          <span id="storage-usage-text">Armazenamento: --</span>
+        </button>
+
+        <button class="btn btn-ghost btn-sm" id="btn-shortcuts" title="Atalhos de teclado">
+          <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <rect x="2" y="4" width="20" height="16" rx="2"></rect>
+            <path d="M6 8h.01M10 8h.01M14 8h.01M18 8h.01M8 12h.01M12 12h.01M16 12h.01M7 16h10"></path>
+          </svg>
+          <span>Atalhos</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- Main Studio Layout -->
+    <main class="studio-grid">
+      <!-- Left / Center: Player & Timeline -->
+      <section class="editor-stage">
+        <!-- Empty Dropzone -->
+        <div class="dropzone-card" id="dropzone">
+          <input type="file" id="file-input" accept="video/*,.mkv,.mov,.avi,.webm,.mp4,.m4v" hidden />
+          <div class="dropzone-content">
+            <div class="dropzone-icon">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                <polyline points="17 8 12 3 7 8"></polyline>
+                <line x1="12" y1="3" x2="12" y2="15"></line>
+              </svg>
+            </div>
+            <h2>Abra um vídeo do seu dispositivo</h2>
+            <p>Arraste e solte aqui ou selecione um arquivo. Seus vídeos <strong>nunca saem do seu computador</strong> — tudo roda no navegador.</p>
+            <div class="dropzone-actions">
+              <button class="btn btn-primary btn-lg" id="btn-open-file">
+                <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path>
+                </svg>
+                Selecionar Vídeo
+              </button>
+              <button class="btn btn-secondary" id="btn-generate-sample" title="Cria um vídeo de teste localmente no navegador">
+                <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <polygon points="5 3 19 12 5 21 5 3"></polygon>
+                </svg>
+                Gerar Vídeo de Teste
+              </button>
+            </div>
+            <div class="dropzone-hints">
+              <span>MP4, WebM, MOV, MKV</span>
+              <span>•</span>
+              <span>Marcadores salvos no IndexedDB</span>
+              <span>•</span>
+              <span>Salvamento direto em pasta local</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Active Video Editor Workspace -->
+        <div class="workspace-panel hidden" id="workspace-panel">
+          <!-- File Header Bar -->
+          <div class="file-bar">
+            <div class="file-meta">
+              <span class="file-badge" id="file-ext-badge">MP4</span>
+              <div>
+                <strong class="file-name" id="file-name">video.mp4</strong>
+                <span class="file-details" id="file-details">-- • --</span>
+              </div>
+            </div>
+            <div class="file-bar-actions">
+              <button class="btn btn-ghost btn-sm" id="btn-change-file">Trocar Vídeo</button>
+            </div>
+          </div>
+
+          <!-- Video Preview Stage -->
+          <div class="video-viewport">
+            <video id="video-player" playsinline preload="metadata"></video>
+            <div class="video-hud">
+              <span class="timecode-pill" id="hud-timecode">00:00:00.000 / 00:00:00.000</span>
+              <span class="selection-pill" id="hud-selection">Seleção: 0.00s</span>
+            </div>
+          </div>
+
+          <!-- Transport & Precision Frame Controls -->
+          <div class="transport-bar">
+            <div class="transport-group">
+              <button class="btn btn-icon" id="btn-jump-back-5" title="Voltar 5s">-5s</button>
+              <button class="btn btn-icon" id="btn-jump-back-1" title="Voltar 1s (Seta Esquerda)">-1s</button>
+              <button class="btn btn-icon" id="btn-step-back-frame" title="Voltar 1 quadro (~33ms)">-1f</button>
+              <button class="btn btn-primary btn-play" id="btn-play-pause" title="Reproduzir / Pausar (Espaço)">
+                <svg id="icon-play" class="icon-md" viewBox="0 0 24 24" fill="currentColor">
+                  <polygon points="6 4 20 12 6 20 6 4"></polygon>
+                </svg>
+                <svg id="icon-pause" class="icon-md hidden" viewBox="0 0 24 24" fill="currentColor">
+                  <rect x="6" y="4" width="4" height="16"></rect>
+                  <rect x="14" y="4" width="4" height="16"></rect>
+                </svg>
+              </button>
+              <button class="btn btn-icon" id="btn-step-fwd-frame" title="Avançar 1 quadro (~33ms)">+1f</button>
+              <button class="btn btn-icon" id="btn-jump-fwd-1" title="Avançar 1s (Seta Direita)">+1s</button>
+              <button class="btn btn-icon" id="btn-jump-fwd-5" title="Avançar 5s">+5s</button>
+            </div>
+
+            <div class="transport-group">
+              <button class="btn btn-secondary btn-sm" id="btn-mark-in" title="Definir Entrada no tempo atual (Tecla I)">
+                <span class="marker-dot marker-in"></span>
+                Entrada [I]
+              </button>
+              <button class="btn btn-secondary btn-sm" id="btn-mark-out" title="Definir Saída no tempo atual (Tecla O)">
+                <span class="marker-dot marker-out"></span>
+                Saída [O]
+              </button>
+              <button class="btn btn-ghost btn-sm" id="btn-preview-range" title="Reproduzir apenas o trecho selecionado">
+                ▶ Testar Trecho
+              </button>
+            </div>
+
+            <div class="transport-group">
+              <label class="toggle-chip" title="Repetir automaticamente o trecho selecionado">
+                <input type="checkbox" id="chk-loop-selection" />
+                <span>Loop</span>
+              </label>
+              <select id="select-playback-rate" class="select-compact" title="Velocidade de reprodução">
+                <option value="0.5">0.5x</option>
+                <option value="1" selected>1.0x</option>
+                <option value="1.5">1.5x</option>
+                <option value="2">2.0x</option>
+              </select>
+            </div>
+          </div>
+
+          <!-- Visual Filmstrip & Dual-Handle Timeline -->
+          <div class="timeline-card">
+            <div class="timeline-header">
+              <span>Linha do Tempo</span>
+              <span class="timeline-hint" id="filmstrip-status">Gerando miniaturas...</span>
+            </div>
+
+            <div class="timeline-track-wrapper" id="timeline-wrapper">
+              <!-- Thumbnail Filmstrip -->
+              <canvas id="filmstrip-canvas" class="filmstrip-canvas"></canvas>
+
+              <!-- Queued Segments Overlay -->
+              <div class="queued-segments-layer" id="queued-segments-layer"></div>
+
+              <!-- Active Cut Selection Overlay -->
+              <div class="selection-range" id="selection-range">
+                <div class="range-handle handle-in" id="handle-in" data-handle="in" title="Arraste para ajustar o início">
+                  <span class="handle-grip"></span>
+                </div>
+                <div class="range-handle handle-out" id="handle-out" data-handle="out" title="Arraste para ajustar o fim">
+                  <span class="handle-grip"></span>
+                </div>
+              </div>
+
+              <!-- Playhead -->
+              <div class="playhead" id="playhead">
+                <div class="playhead-cap"></div>
+              </div>
+            </div>
+
+            <!-- Exact Timecode Inputs -->
+            <div class="timecode-grid">
+              <div class="field-group">
+                <label for="input-start-time">Início (Entrada)</label>
+                <div class="input-with-action">
+                  <input type="text" id="input-start-time" value="00:00:00.000" spellcheck="false" />
+                  <button class="btn-mini" id="btn-go-in" title="Ir para Entrada">Ir</button>
+                </div>
+              </div>
+
+              <div class="field-group">
+                <label for="input-end-time">Fim (Saída)</label>
+                <div class="input-with-action">
+                  <input type="text" id="input-end-time" value="00:00:00.000" spellcheck="false" />
+                  <button class="btn-mini" id="btn-go-out" title="Ir para Saída">Ir</button>
+                </div>
+              </div>
+
+              <div class="field-group">
+                <label>Duração do Corte</label>
+                <div class="duration-display" id="cut-duration-display">00:00:00.000</div>
+              </div>
+
+              <div class="field-group field-action">
+                <button class="btn btn-secondary" id="btn-add-segment" title="Adicionar este trecho à fila de cortes (Tecla M)">
+                  + Adicionar Segmento [M]
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Right Sidebar: Export Settings, User Storage & Clip Library -->
+      <aside class="sidebar">
+        <!-- Export Configuration -->
+        <section class="panel">
+          <div class="panel-header">
+            <h3>Configuração do Corte</h3>
+          </div>
+
+          <div class="form-stack">
+            <div class="field-group">
+              <label>Modo de Processamento</label>
+              <div class="segmented-control">
+                <button class="seg-btn active" data-mode="fast" id="mode-fast-btn">
+                  <strong>Rápido</strong>
+                  <small>Sem perda (-c copy)</small>
+                </button>
+                <button class="seg-btn" data-mode="precise" id="mode-precise-btn">
+                  <strong>Preciso</strong>
+                  <small>Recodificar quadro exato</small>
+                </button>
+              </div>
+              <p class="help-text" id="mode-help-text">
+                Copia os fluxos originais sem recodificar. Instantâneo e mantém 100% da qualidade (alinha ao keyframe mais próximo).
+              </p>
+            </div>
+
+            <div class="two-col" id="precise-options-row">
+              <div class="field-group">
+                <label for="select-format">Formato</label>
+                <select id="select-format">
+                  <option value="same">Original (mesmo tipo)</option>
+                  <option value="mp4">MP4 (H.264)</option>
+                  <option value="webm">WebM (VP8)</option>
+                  <option value="gif">GIF Animado</option>
+                  <option value="mp3">Apenas Áudio (MP3)</option>
+                </select>
+              </div>
+
+              <div class="field-group" id="scale-group">
+                <label for="select-scale">Resolução</label>
+                <select id="select-scale">
+                  <option value="original">Original</option>
+                  <option value="1080">1080p</option>
+                  <option value="720">720p</option>
+                  <option value="480">480p</option>
+                </select>
+              </div>
+            </div>
+
+            <label class="checkbox-row hidden" id="mute-row">
+              <input type="checkbox" id="chk-remove-audio" />
+              <span>Remover faixa de áudio (mudo)</span>
+            </label>
+
+            <!-- Export Actions -->
+            <div class="export-actions">
+              <button class="btn btn-primary btn-block" id="btn-export-single" disabled>
+                <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <circle cx="6" cy="6" r="3"></circle>
+                  <circle cx="6" cy="18" r="3"></circle>
+                  <line x1="20" y1="4" x2="8.12" y2="15.88"></line>
+                  <line x1="8.12" y1="8.12" x2="12" y2="12"></line>
+                </svg>
+                Cortar Trecho Atual
+              </button>
+
+              <div class="two-col hidden" id="multi-segment-actions">
+                <button class="btn btn-secondary btn-sm" id="btn-export-all">
+                  Exportar Fila (<span id="queue-count-export">0</span>)
+                </button>
+                <button class="btn btn-accent btn-sm" id="btn-concat-segments" title="Une os segmentos da fila em um único vídeo">
+                  Unir em 1 Vídeo
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Progress Area -->
+          <div class="progress-box hidden" id="progress-box">
+            <div class="progress-top">
+              <span id="progress-label">Preparando...</span>
+              <span id="progress-percent">0%</span>
+            </div>
+            <div class="progress-bar-bg">
+              <div class="progress-bar-fill" id="progress-bar-fill"></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- Queued Segments Panel -->
+        <section class="panel" id="segments-panel">
+          <div class="panel-header">
+            <h3>Segmentos Marcados (<span id="segments-count">0</span>)</h3>
+            <button class="btn-link hidden" id="btn-clear-segments">Limpar</button>
+          </div>
+          <div class="segments-list" id="segments-list">
+            <p class="empty-muted">Adicione múltiplos trechos para exportar em lote ou remover partes indesejadas unindo os cortes.</p>
+          </div>
+        </section>
+
+        <!-- User Local Storage Panel -->
+        <section class="panel">
+          <div class="panel-header">
+            <h3>Armazenamento do Usuário</h3>
+          </div>
+
+          <div class="storage-card">
+            <div class="storage-row">
+              <div>
+                <strong>Pasta de Destino no Disco</strong>
+                <p class="help-text" id="output-dir-label">Download padrão do navegador</p>
+              </div>
+              <div class="storage-row-actions">
+                <button class="btn btn-secondary btn-xs" id="btn-pick-dir">Escolher Pasta</button>
+                <button class="btn btn-ghost btn-xs hidden" id="btn-clear-dir" title="Usar download padrão">×</button>
+              </div>
+            </div>
+
+            <label class="checkbox-row">
+              <input type="checkbox" id="chk-save-indexeddb" checked />
+              <span>Guardar clipes cortados no IndexedDB</span>
+            </label>
+          </div>
+        </section>
+
+        <!-- Local Clip Library (IndexedDB) -->
+        <section class="panel">
+          <div class="panel-header">
+            <h3>Clipes Salvos (<span id="clips-count">0</span>)</h3>
+            <button class="btn-link hidden" id="btn-clear-clips">Apagar Todos</button>
+          </div>
+          <div class="clips-list" id="clips-list">
+            <p class="empty-muted">Seus vídeos cortados aparecerão aqui para pré-visualizar ou baixar novamente.</p>
+          </div>
+        </section>
+
+        <!-- Collapsible FFmpeg Log -->
+        <details class="panel log-panel">
+          <summary>Logs do FFmpeg WebAssembly</summary>
+          <pre class="ffmpeg-log" id="ffmpeg-log">Aguardando primeira operação...</pre>
+        </details>
+      </aside>
+    </main>
+  </div>
+
+  <!-- Clip Preview Modal -->
+  <div class="modal-backdrop hidden" id="preview-modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 id="modal-title">Pré-visualização do Clipe</h3>
+        <button class="btn btn-ghost btn-sm" id="btn-close-modal">Fechar</button>
+      </div>
+      <div class="modal-body" id="modal-media-container"></div>
+      <div class="modal-footer">
+        <span class="modal-meta" id="modal-meta"></span>
+        <div class="modal-actions">
+          <button class="btn btn-secondary btn-sm" id="btn-modal-save-as">Salvar Como...</button>
+          <button class="btn btn-primary btn-sm" id="btn-modal-download">Baixar Arquivo</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Storage & Shortcuts Info Modal -->
+  <div class="modal-backdrop hidden" id="info-modal" role="dialog" aria-modal="true" aria-labelledby="info-modal-title">
+    <div class="modal-card modal-compact">
+      <div class="modal-header">
+        <h3 id="info-modal-title">Informações</h3>
+        <button class="btn btn-ghost btn-sm" id="btn-close-info-modal">Fechar</button>
+      </div>
+      <div class="modal-body" id="info-modal-body"></div>
+    </div>
+  </div>
+
+  <!-- Toast Container -->
+  <div class="toast-container" id="toast-container" aria-live="polite"></div>
+
+  <!-- FFmpeg.wasm UMD Wrapper (Single-Thread compatible with GitHub Pages) -->
+  <script src="https://cdn.jsdelivr.net/npm/@ffmpeg/ffmpeg@0.12.15/dist/umd/ffmpeg.min.js" defer></script>
+
+  <!-- App Scripts (Pure Vanilla JS, zero build) -->
+  <script src="js/utils.js" defer></script>
+  <script src="js/storage.js" defer></script>
+  <script src="js/ffmpeg-engine.js" defer></script>
+  <script src="js/timeline.js" defer></script>
+  <script src="js/app.js" defer></script>
+</body>
+</html>
